@@ -325,6 +325,15 @@ async def test_structured_output_keeps_include_raw_for_callers_that_ask():
     assert _usage_totals(ctx.data_engine) == [300]
 
 
+def test_structured_output_refuses_paths_that_would_return_the_raw_dict():
+    structured = RobustChatModelWrapper(_StructuredStub([])).with_structured_output(dict)
+
+    with pytest.raises(NotImplementedError):
+        structured | (lambda value: value)
+    with pytest.raises(NotImplementedError):
+        structured.invoke([])
+
+
 @pytest.mark.asyncio
 async def test_structured_output_passes_through_a_model_that_ignores_include_raw():
     from artemis.llm.fake_model import FakeChatModel

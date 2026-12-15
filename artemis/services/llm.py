@@ -622,7 +622,19 @@ class RobustChatModelWrapper:
             )
         raise AttributeError(f"{type(self.base_model)} does not support with_structured_output")
 
+    def _refuse_raw_result(self, what: str) -> None:
+        # The wrapped model returns {raw, parsed, parsing_error}; only ainvoke unwraps it.
+        if self.structured is not None:
+            raise NotImplementedError(
+                f"{what} on a structured-output model: await ainvoke() instead."
+            )
+
+    def invoke(self, *args, **kwargs):
+        self._refuse_raw_result("invoke")
+        return self.base_model.invoke(*args, **kwargs)
+
     def __or__(self, other):
+        self._refuse_raw_result("Piping")
         return RobustChatModelWrapper(
             self.base_model.__or__(other), self.ctx, endpoint=self.endpoint
         )
