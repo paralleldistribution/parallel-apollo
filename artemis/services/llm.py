@@ -540,10 +540,15 @@ class RobustChatModelWrapper:
         self.structured: Literal["raw", "parsed"] | None = structured
 
     def __getattr__(self, item: str):
-        value = getattr(self.base_model, item)
+        # Read through __dict__: a copy calls this before __init__ has set anything.
+        base_model = self.__dict__.get("base_model")
+        if base_model is None:
+            raise AttributeError(item)
+        value = getattr(base_model, item)
         # A structured model's methods hand back its raw dict; only ainvoke unwraps it.
+        # AttributeError, so hasattr, getattr defaults and copy see the method as absent.
         if callable(value) and self.__dict__.get("structured") is not None:
-            self._refuse_raw_result(item)
+            raise AttributeError(f"{item} on a structured-output model: await ainvoke() instead.")
         return value
 
     def bind_tools(self, *args, **kwargs):

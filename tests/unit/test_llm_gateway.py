@@ -1,5 +1,6 @@
 """Tests for the LLM gateway: complete(), classified recovery, and fallback."""
 
+import copy
 from types import SimpleNamespace
 
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
@@ -334,9 +335,10 @@ def test_structured_output_refuses_paths_that_would_return_the_raw_dict():
         structured | (lambda value: value)
     with pytest.raises(NotImplementedError):
         structured.invoke([])
+    # Absent, not broken: hasattr, getattr defaults and copying keep working.
     for name in ("stream", "batch_as_completed", "astream_events", "transform", "with_fallbacks"):
-        with pytest.raises(NotImplementedError):
-            getattr(structured, name)
+        assert not hasattr(structured, name)
+    assert copy.deepcopy(structured).structured == "parsed"
     # Plain attributes still read through.
     assert structured.bound_tool_names == []
 
