@@ -531,7 +531,7 @@ class RobustChatModelWrapper:
         base_model: BaseChatModel,
         ctx: ArtemisContext = None,
         endpoint: ModelEndpoint | None = None,
-        structured: str | None = None,
+        structured: Literal["raw", "parsed"] | None = None,
     ):
         self.base_model = base_model
         self.ctx = ctx

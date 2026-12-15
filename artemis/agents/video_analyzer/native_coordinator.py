@@ -352,9 +352,8 @@ async def _consume_main_stream(
     usage_chunk = None
     try:
         async for chunk in stream:
-            if getattr(chunk, "usage_metadata", None):
-                usage_chunk = chunk
             if hasattr(chunk, "usage_metadata") and chunk.usage_metadata:
+                usage_chunk = chunk
                 span.payload["usage_metadata"] = {
                     "prompt_token_count": getattr(
                         chunk.usage_metadata,

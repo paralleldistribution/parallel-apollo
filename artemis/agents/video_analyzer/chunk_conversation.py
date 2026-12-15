@@ -231,9 +231,8 @@ async def _read_sub_agent_stream(analyzer, span, target_stream, current_trace_id
     usage_chunk = None
     try:
         async for chunk in target_stream:
-            if getattr(chunk, "usage_metadata", None):
-                usage_chunk = chunk
             if hasattr(chunk, "usage_metadata") and chunk.usage_metadata:
+                usage_chunk = chunk
                 span.payload["usage_metadata"] = {
                     "prompt_token_count": getattr(
                         chunk.usage_metadata,
