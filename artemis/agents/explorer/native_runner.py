@@ -44,6 +44,7 @@ from artemis.llm.reliability import (
     retry_policy_for,
 )
 from artemis.services.llm import _record_llm_event, _record_llm_retry
+from artemis.services.token_meter import record_native_usage
 from artemis.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -510,6 +511,7 @@ Initial marked UI elements list (corresponding to numbers ①, ②... in the ima
                     timeout=180,
                 ),
             )
+            record_native_usage(ctx.data_engine, response, model_name)
             end_turn = time.perf_counter()
             turn_dur = end_turn - start_turn
             self.turn_latencies.append(turn_dur)
