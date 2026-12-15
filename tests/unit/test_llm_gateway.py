@@ -332,6 +332,9 @@ def test_structured_output_refuses_paths_that_would_return_the_raw_dict():
         structured | (lambda value: value)
     with pytest.raises(NotImplementedError):
         structured.invoke([])
+    for name in ("stream", "batch", "abatch", "bind", "with_retry"):
+        with pytest.raises(NotImplementedError):
+            getattr(structured, name)
 
 
 @pytest.mark.asyncio

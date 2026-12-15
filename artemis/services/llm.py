@@ -523,6 +523,10 @@ def _inject_parent_trace_id(trace_id, *args, **kwargs):
     return args, kwargs
 
 
+# Methods that reach the wrapped model directly, so a structured one would hand back its raw dict.
+_RAW_RESULT_METHODS = frozenset({"stream", "batch", "abatch", "bind", "with_retry"})
+
+
 class RobustChatModelWrapper:
     """Universal LangChain Runnable wrapper ensuring robust execution and telemetry."""
 
@@ -537,9 +541,11 @@ class RobustChatModelWrapper:
         self.ctx = ctx
         self.endpoint = endpoint
         # "parsed" or "raw" once with_structured_output wrapped the model.
-        self.structured = structured
+        self.structured: Literal["raw", "parsed"] | None = structured
 
     def __getattr__(self, item: str):
+        if item in _RAW_RESULT_METHODS:
+            self._refuse_raw_result(item)
         return getattr(self.base_model, item)
 
     def bind_tools(self, *args, **kwargs):
