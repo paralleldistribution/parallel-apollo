@@ -534,16 +534,19 @@ async def test_sub_agent_stream_cut_off_still_meters_what_it_reported():
     async def stream():
         # The SDK leaves every count optional; a missing total still meters.
         yield _usage_chunk(500, 20, None, text="partial")
+        yield _usage_chunk(None, None, None)
         raise TimeoutError("stream stalled")
 
     analyzer = SimpleNamespace(ctx=SimpleNamespace(data_engine=engine), model_name="gemini-3.7-pro")
 
+    span = SimpleNamespace(payload={})
     with pytest.raises(TimeoutError):
-        await _read_sub_agent_stream(analyzer, SimpleNamespace(payload={}), stream(), None)
+        await _read_sub_agent_stream(analyzer, span, stream(), None)
 
     traces = _usage_traces(engine)
     assert len(traces) == 1
     assert traces[0]["total_tokens"] == 520
+    assert span.payload["usage_metadata"]["prompt_token_count"] == 500
     assert traces[0]["source"] == "google:gemini-3.7-pro"
 
 

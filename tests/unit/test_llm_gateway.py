@@ -326,23 +326,19 @@ async def test_structured_output_keeps_include_raw_for_callers_that_ask():
 
 
 def test_structured_output_refuses_paths_that_would_return_the_raw_dict():
-    structured = RobustChatModelWrapper(_StructuredStub([])).with_structured_output(dict)
+    from artemis.llm.fake_model import FakeChatModel
+
+    structured = RobustChatModelWrapper(FakeChatModel()).with_structured_output(dict)
 
     with pytest.raises(NotImplementedError):
         structured | (lambda value: value)
     with pytest.raises(NotImplementedError):
         structured.invoke([])
-    for name in (
-        "stream",
-        "batch",
-        "abatch",
-        "batch_as_completed",
-        "abatch_as_completed",
-        "bind",
-        "with_retry",
-    ):
+    for name in ("stream", "batch_as_completed", "astream_events", "transform", "with_fallbacks"):
         with pytest.raises(NotImplementedError):
             getattr(structured, name)
+    # Plain attributes still read through.
+    assert structured.bound_tool_names == []
 
 
 def test_sync_invoke_meters_like_ainvoke():
