@@ -235,23 +235,23 @@ async def _read_sub_agent_stream(analyzer, span, target_stream, current_trace_id
                 # A trailing chunk with no counts must not replace the last real usage.
                 if extract_usage(chunk) is not None:
                     usage_chunk = chunk
-                span.payload["usage_metadata"] = {
-                    "prompt_token_count": getattr(
-                        chunk.usage_metadata,
-                        "prompt_token_count",
-                        0,
-                    ),
-                    "candidates_token_count": getattr(
-                        chunk.usage_metadata,
-                        "candidates_token_count",
-                        0,
-                    ),
-                    "total_token_count": getattr(
-                        chunk.usage_metadata,
-                        "total_token_count",
-                        0,
-                    ),
-                }
+                    span.payload["usage_metadata"] = {
+                        "prompt_token_count": getattr(
+                            chunk.usage_metadata,
+                            "prompt_token_count",
+                            0,
+                        ),
+                        "candidates_token_count": getattr(
+                            chunk.usage_metadata,
+                            "candidates_token_count",
+                            0,
+                        ),
+                        "total_token_count": getattr(
+                            chunk.usage_metadata,
+                            "total_token_count",
+                            0,
+                        ),
+                    }
 
             chunk_text = chunk.text or ""
             if chunk_text:

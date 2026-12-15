@@ -511,13 +511,14 @@ async def test_coordinator_stream_meters_last_usage_without_moving_context_base(
     analyzer = SimpleNamespace(client=client, model_name="gemini-3.7-flash")
     ctx = SimpleNamespace(data_engine=engine)
 
-    await _consume_main_stream(
-        analyzer, ctx, SimpleNamespace(payload={}), None, [], "sys", 0.0, None, [], True
-    )
+    span = SimpleNamespace(payload={})
+    await _consume_main_stream(analyzer, ctx, span, None, [], "sys", 0.0, None, [], True)
 
     traces = _usage_traces(engine)
     assert len(traces) == 1
     assert traces[0]["total_tokens"] == 1260
+    # The trace's span shows the same usage, not the trailing chunk's empty one.
+    assert span.payload["usage_metadata"]["total_token_count"] == 1260
     assert traces[0]["source"] == "google:gemini-3.7-flash"
     assert get_meter(engine.current_session_id).last_prompt_tokens == 77
 

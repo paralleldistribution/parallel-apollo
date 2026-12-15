@@ -524,7 +524,9 @@ def _inject_parent_trace_id(trace_id, *args, **kwargs):
 
 
 # Methods that reach the wrapped model directly, so a structured one would hand back its raw dict.
-_RAW_RESULT_METHODS = frozenset({"stream", "batch", "abatch", "bind", "with_retry"})
+_RAW_RESULT_METHODS = frozenset(
+    {"stream", "batch", "abatch", "batch_as_completed", "abatch_as_completed", "bind", "with_retry"}
+)
 
 
 class RobustChatModelWrapper:
@@ -637,7 +639,9 @@ class RobustChatModelWrapper:
 
     def invoke(self, *args, **kwargs):
         self._refuse_raw_result("invoke")
-        return self.base_model.invoke(*args, **kwargs)
+        response = self.base_model.invoke(*args, **kwargs)
+        self._meter_usage(response)
+        return response
 
     def __or__(self, other):
         self._refuse_raw_result("Piping")

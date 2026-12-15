@@ -332,9 +332,27 @@ def test_structured_output_refuses_paths_that_would_return_the_raw_dict():
         structured | (lambda value: value)
     with pytest.raises(NotImplementedError):
         structured.invoke([])
-    for name in ("stream", "batch", "abatch", "bind", "with_retry"):
+    for name in (
+        "stream",
+        "batch",
+        "abatch",
+        "batch_as_completed",
+        "abatch_as_completed",
+        "bind",
+        "with_retry",
+    ):
         with pytest.raises(NotImplementedError):
             getattr(structured, name)
+
+
+def test_sync_invoke_meters_like_ainvoke():
+    from artemis.llm.fake_model import FakeChatModel
+
+    ctx = _metered_ctx()
+
+    RobustChatModelWrapper(FakeChatModel(), ctx).invoke([HumanMessage(content="go")])
+
+    assert _usage_totals(ctx.data_engine) == [2]
 
 
 @pytest.mark.asyncio
