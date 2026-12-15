@@ -32,6 +32,7 @@ from artemis.agents.video_analyzer import video_analyzer as _va
 from artemis.agents.video_analyzer.reliability import classify_video_failure
 from artemis.constants import SAFETY_SETTINGS_BLOCK_NONE
 from artemis.data_engine.trace import CURRENT_TRACE_ID, TraceSpan
+from artemis.services.token_meter import record_native_usage
 from artemis.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -348,52 +349,58 @@ async def _consume_main_stream(
     accumulated_parts = []
     function_calls = []
 
-    async for chunk in stream:
-        if hasattr(chunk, "usage_metadata") and chunk.usage_metadata:
-            span.payload["usage_metadata"] = {
-                "prompt_token_count": getattr(
-                    chunk.usage_metadata,
-                    "prompt_token_count",
-                    0,
-                ),
-                "candidates_token_count": getattr(
-                    chunk.usage_metadata,
-                    "candidates_token_count",
-                    0,
-                ),
-                "total_token_count": getattr(
-                    chunk.usage_metadata,
-                    "total_token_count",
-                    0,
-                ),
-            }
+    usage_chunk = None
+    try:
+        async for chunk in stream:
+            if getattr(chunk, "usage_metadata", None):
+                usage_chunk = chunk
+            if hasattr(chunk, "usage_metadata") and chunk.usage_metadata:
+                span.payload["usage_metadata"] = {
+                    "prompt_token_count": getattr(
+                        chunk.usage_metadata,
+                        "prompt_token_count",
+                        0,
+                    ),
+                    "candidates_token_count": getattr(
+                        chunk.usage_metadata,
+                        "candidates_token_count",
+                        0,
+                    ),
+                    "total_token_count": getattr(
+                        chunk.usage_metadata,
+                        "total_token_count",
+                        0,
+                    ),
+                }
 
-        chunk_text = chunk.text or ""
-        text += chunk_text
-        if ctx.data_engine and trace_id and chunk_text:
-            ctx.data_engine.stream_output(trace_id, chunk_text, is_thinking=False)
+            chunk_text = chunk.text or ""
+            text += chunk_text
+            if ctx.data_engine and trace_id and chunk_text:
+                ctx.data_engine.stream_output(trace_id, chunk_text, is_thinking=False)
 
-        if chunk.function_calls:
-            function_calls.extend(chunk.function_calls)
-
-        candidates = getattr(chunk, "candidates", None)
-        if candidates and isinstance(candidates, list) and len(candidates) > 0:
-            content = getattr(candidates[0], "content", None)
-            parts = getattr(content, "parts", None) if content else None
-            if parts:
-                for part in parts:
-                    accumulated_parts.append(part)
-                    if getattr(part, "thought", False) and part.text:
-                        if ctx.data_engine and trace_id:
-                            ctx.data_engine.stream_output(
-                                trace_id,
-                                part.text,
-                                is_thinking=True,
-                            )
-        else:
             if chunk.function_calls:
-                for fc in chunk.function_calls:
-                    accumulated_parts.append(types.Part(function_call=fc))
+                function_calls.extend(chunk.function_calls)
+
+            candidates = getattr(chunk, "candidates", None)
+            if candidates and isinstance(candidates, list) and len(candidates) > 0:
+                content = getattr(candidates[0], "content", None)
+                parts = getattr(content, "parts", None) if content else None
+                if parts:
+                    for part in parts:
+                        accumulated_parts.append(part)
+                        if getattr(part, "thought", False) and part.text:
+                            if ctx.data_engine and trace_id:
+                                ctx.data_engine.stream_output(
+                                    trace_id,
+                                    part.text,
+                                    is_thinking=True,
+                                )
+            else:
+                if chunk.function_calls:
+                    for fc in chunk.function_calls:
+                        accumulated_parts.append(types.Part(function_call=fc))
+    finally:
+        record_native_usage(ctx.data_engine, usage_chunk, analyzer.model_name)
 
     return _DummyResponse(text, function_calls, accumulated_parts)
 

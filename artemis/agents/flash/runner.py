@@ -64,6 +64,7 @@ from artemis.controllers.unified_controller import UnifiedMobileController
 from artemis.data_engine.trace import trace
 from artemis.graph.perception import _check_injected_instruction_file
 from artemis.graph.state import State
+from artemis.llm.router import ModelEndpoint, ModelProvider
 from artemis.llm.structured import ParseFailure, parse_structured
 from artemis.mcp.action_executor import McpActionExecutor
 from artemis.memory.transcript import PRO_UI_LIST_MARKER, TranscriptLedger
@@ -266,7 +267,13 @@ class FlashRunner:
         except Exception as e:
             logger.warning(f"Failed to get operator LLM from config, using default: {e}")
 
-            return RobustChatModelWrapper(get_google_llm(model_name="gemini-2.5-flash"), self.ctx)
+            return RobustChatModelWrapper(
+                get_google_llm(model_name="gemini-2.5-flash"),
+                self.ctx,
+                endpoint=ModelEndpoint(
+                    provider=ModelProvider.GOOGLE, model_name="gemini-2.5-flash"
+                ),
+            )
 
     def _render_system_prompt(self, tools_declaration: list) -> str:
         """Renders the system prompt from the flash_runner.md template.

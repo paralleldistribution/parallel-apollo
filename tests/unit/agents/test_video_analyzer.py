@@ -454,3 +454,118 @@ async def test_video_analyzer_sub_agent_confidence_validation():
         model_turns = [c for c in sub_turn_2_contents if c.role == "model"]
         assert len(model_turns) == 1
         assert model_turns[0].parts[0].thought_signature == sub_dummy_signature
+
+
+def _metering_engine():
+    from uuid import uuid4
+
+    engine = MagicMock()
+    engine.current_session_id = uuid4()
+    engine.current_step_id = None
+    return engine
+
+
+def _usage_chunk(prompt, output, total, text=None):
+    from google.genai import types
+
+    candidates = None
+    if text is not None:
+        candidates = [
+            types.Candidate(content=types.Content(role="model", parts=[types.Part(text=text)]))
+        ]
+    return types.GenerateContentResponse(
+        candidates=candidates,
+        usage_metadata=types.GenerateContentResponseUsageMetadata(
+            prompt_token_count=prompt,
+            candidates_token_count=output,
+            total_token_count=total,
+        ),
+    )
+
+
+def _usage_traces(engine):
+    return [
+        call.kwargs["payload"]
+        for call in engine.record_trace.call_args_list
+        if call.kwargs.get("name") == "llm_usage"
+    ]
+
+
+@pytest.mark.asyncio
+async def test_coordinator_stream_meters_last_usage_without_moving_context_base():
+    from types import SimpleNamespace
+
+    from artemis.agents.video_analyzer.native_coordinator import _consume_main_stream
+    from artemis.services.token_meter import get_meter
+
+    engine = _metering_engine()
+    get_meter(engine.current_session_id).last_prompt_tokens = 77
+
+    async def stream():
+        yield _usage_chunk(900, 10, 910, text="part one ")
+        yield _usage_chunk(900, 60, 1260, text="part two")
+
+    client = MagicMock()
+    client.aio.models.generate_content_stream = AsyncMock(return_value=stream())
+    analyzer = SimpleNamespace(client=client, model_name="gemini-3.7-flash")
+    ctx = SimpleNamespace(data_engine=engine)
+
+    await _consume_main_stream(
+        analyzer, ctx, SimpleNamespace(payload={}), None, [], "sys", 0.0, None, [], True
+    )
+
+    traces = _usage_traces(engine)
+    assert len(traces) == 1
+    assert traces[0]["total_tokens"] == 1260
+    assert traces[0]["source"] == "google:gemini-3.7-flash"
+    assert get_meter(engine.current_session_id).last_prompt_tokens == 77
+
+
+@pytest.mark.asyncio
+async def test_sub_agent_stream_cut_off_still_meters_what_it_reported():
+    from types import SimpleNamespace
+
+    from artemis.agents.video_analyzer.chunk_conversation import _read_sub_agent_stream
+
+    engine = _metering_engine()
+
+    async def stream():
+        yield _usage_chunk(500, 20, 520, text="partial")
+        raise TimeoutError("stream stalled")
+
+    analyzer = SimpleNamespace(ctx=SimpleNamespace(data_engine=engine), model_name="gemini-3.7-pro")
+
+    with pytest.raises(TimeoutError):
+        await _read_sub_agent_stream(analyzer, SimpleNamespace(payload={}), stream(), None)
+
+    traces = _usage_traces(engine)
+    assert len(traces) == 1
+    assert traces[0]["total_tokens"] == 520
+    assert traces[0]["source"] == "google:gemini-3.7-pro"
+
+
+@pytest.mark.asyncio
+async def test_audio_agent_meters_each_call():
+    from types import SimpleNamespace
+
+    from google.genai import types
+
+    from artemis.agents.video_analyzer.audio_native import _drive_audio_agent_loop
+
+    engine = _metering_engine()
+    client = MagicMock()
+    client.aio.models.generate_content = AsyncMock(
+        side_effect=[_usage_chunk(300, 5, 305, text="a"), _usage_chunk(310, 6, 316, text="b")]
+    )
+    analyzer = SimpleNamespace(
+        ctx=SimpleNamespace(data_engine=engine),
+        client=client,
+        model_name="gemini-3.7-flash",
+        audio_system_prompt="sys",
+        submit_answer_tool=types.FunctionDeclaration(name="submit_answer"),
+        model_call_timeout_seconds=30,
+    )
+
+    await _drive_audio_agent_loop(analyzer, [])
+
+    assert [t["total_tokens"] for t in _usage_traces(engine)] == [305, 316]

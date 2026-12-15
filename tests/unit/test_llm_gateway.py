@@ -2,7 +2,7 @@
 
 from types import SimpleNamespace
 
-from langchain_core.messages import AIMessage, AIMessageChunk
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
 import pytest
 
 from artemis.llm.reliability import LLMExhaustedError, LLMPermanentError
@@ -239,3 +239,100 @@ async def test_mid_stream_failure_records_stream_reset_payload(monkeypatch):
     assert payload["reason"] == "mid_stream_failure"
     assert "stream_exec_id" in payload
     assert "lower API priority" in payload["message"]
+
+
+class _StructuredStub:
+    """A model whose structured runnable replays canned include_raw results."""
+
+    def __init__(self, results):
+        self.results = list(results)
+        self.include_raw_seen = []
+        self.calls = 0
+
+    def with_structured_output(self, schema, **kwargs):
+        self.include_raw_seen.append(kwargs.get("include_raw", False))
+        include_raw = kwargs.get("include_raw", False)
+        stub = self
+
+        class _Runnable:
+            async def ainvoke(self, *args, **kwargs):
+                stub.calls += 1
+                result = stub.results.pop(0)
+                return result if include_raw else result["parsed"]
+
+        return _Runnable()
+
+
+def _metered_ctx():
+    from unittest.mock import Mock
+    from uuid import uuid4
+
+    engine = Mock()
+    engine.current_session_id = uuid4()
+    engine.current_step_id = None
+    return SimpleNamespace(data_engine=engine)
+
+
+def _usage_totals(engine):
+    return [
+        call.kwargs["payload"]["total_tokens"]
+        for call in engine.record_trace.call_args_list
+        if call.kwargs.get("name") == "llm_usage"
+    ]
+
+
+def _raw(total):
+    return AIMessage(
+        content="{}",
+        usage_metadata={"input_tokens": total - 10, "output_tokens": 10, "total_tokens": total},
+    )
+
+
+@pytest.mark.asyncio
+async def test_structured_output_meters_every_attempt_including_unparseable():
+    from langchain_core.exceptions import OutputParserException
+
+    from artemis.services.token_meter import get_meter
+
+    ctx = _metered_ctx()
+    get_meter(ctx.data_engine.current_session_id).last_prompt_tokens = 42
+    parsed = {"found": True}
+    base = _StructuredStub(
+        [
+            {"raw": _raw(500), "parsed": None, "parsing_error": OutputParserException("bad json")},
+            {"raw": _raw(600), "parsed": parsed, "parsing_error": None},
+        ]
+    )
+    structured = RobustChatModelWrapper(base, ctx).with_structured_output(dict)
+
+    result = await structured.ainvoke([])
+
+    assert result == parsed
+    assert base.calls == 2
+    assert _usage_totals(ctx.data_engine) == [500, 600]
+    assert get_meter(ctx.data_engine.current_session_id).last_prompt_tokens == 42
+
+
+@pytest.mark.asyncio
+async def test_structured_output_keeps_include_raw_for_callers_that_ask():
+    ctx = _metered_ctx()
+    answer = {"raw": _raw(300), "parsed": {"ok": True}, "parsing_error": None}
+    structured = RobustChatModelWrapper(_StructuredStub([answer]), ctx).with_structured_output(
+        dict, include_raw=True
+    )
+
+    assert await structured.ainvoke([]) is answer
+    assert _usage_totals(ctx.data_engine) == [300]
+
+
+@pytest.mark.asyncio
+async def test_structured_output_passes_through_a_model_that_ignores_include_raw():
+    from artemis.llm.fake_model import FakeChatModel
+
+    ctx = _metered_ctx()
+    structured = RobustChatModelWrapper(FakeChatModel(), ctx).with_structured_output(dict)
+
+    result = await structured.ainvoke([HumanMessage(content="go")])
+
+    assert isinstance(result, AIMessage)
+    assert _usage_totals(ctx.data_engine) == [2]
