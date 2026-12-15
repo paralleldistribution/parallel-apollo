@@ -504,6 +504,7 @@ async def test_coordinator_stream_meters_last_usage_without_moving_context_base(
     async def stream():
         yield _usage_chunk(900, 10, 910, text="part one ")
         yield _usage_chunk(900, 60, 1260, text="part two")
+        yield _usage_chunk(None, None, None)
 
     client = MagicMock()
     client.aio.models.generate_content_stream = AsyncMock(return_value=stream())
@@ -530,7 +531,8 @@ async def test_sub_agent_stream_cut_off_still_meters_what_it_reported():
     engine = _metering_engine()
 
     async def stream():
-        yield _usage_chunk(500, 20, 520, text="partial")
+        # The SDK leaves every count optional; a missing total still meters.
+        yield _usage_chunk(500, 20, None, text="partial")
         raise TimeoutError("stream stalled")
 
     analyzer = SimpleNamespace(ctx=SimpleNamespace(data_engine=engine), model_name="gemini-3.7-pro")

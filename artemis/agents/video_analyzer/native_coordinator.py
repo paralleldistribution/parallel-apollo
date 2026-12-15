@@ -32,7 +32,7 @@ from artemis.agents.video_analyzer import video_analyzer as _va
 from artemis.agents.video_analyzer.reliability import classify_video_failure
 from artemis.constants import SAFETY_SETTINGS_BLOCK_NONE
 from artemis.data_engine.trace import CURRENT_TRACE_ID, TraceSpan
-from artemis.services.token_meter import record_native_usage
+from artemis.services.token_meter import extract_usage, record_native_usage
 from artemis.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -354,7 +354,7 @@ async def _consume_main_stream(
         async for chunk in stream:
             if hasattr(chunk, "usage_metadata") and chunk.usage_metadata:
                 # A trailing chunk with no counts must not replace the last real usage.
-                if getattr(chunk.usage_metadata, "total_token_count", None):
+                if extract_usage(chunk) is not None:
                     usage_chunk = chunk
                 span.payload["usage_metadata"] = {
                     "prompt_token_count": getattr(
