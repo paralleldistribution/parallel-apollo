@@ -511,10 +511,10 @@ Initial marked UI elements list (corresponding to numbers ①, ②... in the ima
                     timeout=180,
                 ),
             )
-            record_native_usage(ctx.data_engine, response, model_name)
             end_turn = time.perf_counter()
             turn_dur = end_turn - start_turn
             self.turn_latencies.append(turn_dur)
+            record_native_usage(ctx.data_engine, response, model_name)
 
             cached_tokens = 0
             if getattr(response, "usage_metadata", None) and getattr(
