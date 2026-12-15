@@ -205,3 +205,15 @@ def test_flash_records_render_in_the_ledger_with_their_arguments(mock_context):
     assert format_actions_clean(swipe_fa) == "Swiped down"
     swipe_coords = _record(runner, "swipe", {"coordinates": [556, 289, 556, 124]})
     assert format_actions_clean(swipe_coords) == "Swiped from [556, 289] to [556, 124]"
+
+
+def test_fallback_operator_llm_is_charged_under_its_model():
+    from types import SimpleNamespace
+
+    with (
+        patch("artemis.agents.flash.runner.get_llm", side_effect=RuntimeError("no config")),
+        patch("artemis.agents.flash.runner.get_google_llm", return_value=Mock()),
+    ):
+        llm = FlashRunner._init_llm(SimpleNamespace(ctx=None))
+
+    assert llm._endpoint_key() == "google:gemini-2.5-flash"

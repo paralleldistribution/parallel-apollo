@@ -61,6 +61,9 @@ def extract_usage(response: Any) -> dict[str, int] | None:
     """
     usage: dict[str, Any] | None = None
     raw = getattr(response, "usage_metadata", None)
+    if raw is not None and not isinstance(raw, dict) and hasattr(raw, "model_dump"):
+        # The native google-genai SDK carries a pydantic usage object.
+        raw = raw.model_dump(exclude_none=True)
     if isinstance(raw, dict) and raw:
         usage = raw
     else:
@@ -210,3 +213,16 @@ def record_llm_usage(
     except Exception as meter_err:
         logger.debug(f"Token metering skipped: {meter_err}")
         return None
+
+
+def record_native_usage(engine: Any, response: Any, model_name: str) -> dict | None:
+    """Meters a native google-genai call (a response or a stream's last usage chunk).
+
+    These are side calls, so they never move ``last_prompt_tokens``: the
+    compaction threshold keeps measuring the executor's own context.
+    """
+    if response is None:
+        return None
+    return record_llm_usage(
+        engine, response, source=f"google:{model_name}", update_last_prompt=False
+    )

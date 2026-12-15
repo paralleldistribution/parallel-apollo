@@ -30,6 +30,7 @@ from artemis.agents.video_analyzer.reliability import classify_video_failure
 from artemis.constants import SAFETY_SETTINGS_BLOCK_NONE
 from artemis.data_engine.trace import TraceSpan
 from artemis.llm.reliability import retry_policy_for
+from artemis.services.token_meter import record_native_usage
 from artemis.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -466,6 +467,7 @@ async def _drive_audio_agent_loop(analyzer, sub_agent_contents: list) -> tuple[s
                 ),
                 timeout=analyzer.model_call_timeout_seconds,
             )
+        record_native_usage(analyzer.ctx.data_engine, response, analyzer.model_name)
 
         full_text = response.text or ""
         final_full_text += full_text + "\n"

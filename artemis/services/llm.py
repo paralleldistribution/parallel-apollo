@@ -531,13 +531,25 @@ class RobustChatModelWrapper:
         base_model: BaseChatModel,
         ctx: ArtemisContext = None,
         endpoint: ModelEndpoint | None = None,
+        structured: Literal["raw", "parsed"] | None = None,
     ):
         self.base_model = base_model
         self.ctx = ctx
         self.endpoint = endpoint
+        # "parsed" or "raw" once with_structured_output wrapped the model.
+        self.structured: Literal["raw", "parsed"] | None = structured
 
     def __getattr__(self, item: str):
-        return getattr(self.base_model, item)
+        # Read through __dict__: a copy calls this before __init__ has set anything.
+        base_model = self.__dict__.get("base_model")
+        if base_model is None:
+            raise AttributeError(item)
+        value = getattr(base_model, item)
+        # Anything callable on a structured model reaches its raw dict; only ainvoke unwraps it.
+        # AttributeError, so hasattr, getattr defaults and copy see it as absent.
+        if callable(value) and self.__dict__.get("structured") is not None:
+            raise AttributeError(f"{item} on a structured-output model: await ainvoke() instead.")
+        return value
 
     def bind_tools(self, *args, **kwargs):
         # Extract tools list from positional args or keyword args
@@ -603,25 +615,47 @@ class RobustChatModelWrapper:
             self.base_model.with_config(*args, **kwargs),
             self.ctx,
             endpoint=self.endpoint,
+            structured=self.structured,
         )
 
     def with_structured_output(self, *args, **kwargs):
         if hasattr(self.base_model, "with_structured_output"):
+            # The raw message carries the usage the parsed object drops, so
+            # always ask for it and unwrap per attempt (see _structured_attempt).
+            caller_wants_raw = bool(kwargs.get("include_raw", False))
             return RobustChatModelWrapper(
-                self.base_model.with_structured_output(*args, **kwargs),
+                self.base_model.with_structured_output(*args, **{**kwargs, "include_raw": True}),
                 self.ctx,
                 endpoint=self.endpoint,
+                structured="raw" if caller_wants_raw else "parsed",
             )
         raise AttributeError(f"{type(self.base_model)} does not support with_structured_output")
 
+    def _refuse_raw_result(self, what: str) -> None:
+        # The wrapped model returns {raw, parsed, parsing_error}; only ainvoke unwraps it.
+        if self.structured is not None:
+            raise NotImplementedError(
+                f"{what} on a structured-output model: await ainvoke() instead."
+            )
+
+    def invoke(self, *args, **kwargs):
+        self._refuse_raw_result("invoke")
+        response = self.base_model.invoke(*args, **kwargs)
+        self._meter_usage(response)
+        return response
+
     def __or__(self, other):
+        self._refuse_raw_result("Piping")
         return RobustChatModelWrapper(
             self.base_model.__or__(other), self.ctx, endpoint=self.endpoint
         )
 
     def __ror__(self, other):
         return RobustChatModelWrapper(
-            self.base_model.__ror__(other), self.ctx, endpoint=self.endpoint
+            self.base_model.__ror__(other),
+            self.ctx,
+            endpoint=self.endpoint,
+            structured=self.structured,
         )
 
     def _provider_value(self) -> str | None:
@@ -643,15 +677,23 @@ class RobustChatModelWrapper:
             args, kwargs = _inject_parent_trace_id(trace_id, *args, **kwargs)
         return args, kwargs, trace_id
 
-    def _meter_usage(self, response) -> None:
+    def _meter_usage(self, response, *, update_last_prompt: bool = True) -> None:
         """Record measured token usage for this call (M0 metering, best-effort)."""
         engine = self.ctx.data_engine if self.ctx else None
         if engine is None:
             engine = _get_current_data_engine()
-        record_llm_usage(engine, response, source=self._endpoint_key())
+        record_llm_usage(
+            engine, response, source=self._endpoint_key(), update_last_prompt=update_last_prompt
+        )
 
     async def ainvoke(self, *args, **kwargs):
         args, kwargs, _ = self._traced_call(args, kwargs)
+        if self.structured is not None:
+            return await _run_with_recovery(
+                functools.partial(self._structured_attempt, *args, **kwargs),
+                provider=self._provider_value(),
+                endpoint_key=self._endpoint_key(),
+            )
         response = await _run_with_recovery(
             functools.partial(self.base_model.ainvoke, *args, **kwargs),
             provider=self._provider_value(),
@@ -659,6 +701,24 @@ class RobustChatModelWrapper:
         )
         self._meter_usage(response)
         return response
+
+    async def _structured_attempt(self, *args, **kwargs):
+        """One structured call: meter the paid raw message, then parse or raise.
+
+        Metering before re-raising the parse error charges a response that was
+        paid for but unusable; the recovery policy then retries it as before.
+        """
+        result = await self.base_model.ainvoke(*args, **kwargs)
+        if not (isinstance(result, dict) and "raw" in result and "parsed" in result):
+            # A model that ignores include_raw (e.g. FakeChatModel) returns a message.
+            self._meter_usage(result)
+            return result
+        self._meter_usage(result["raw"], update_last_prompt=False)
+        if self.structured == "raw":
+            return result
+        if result.get("parsing_error") is not None:
+            raise result["parsing_error"]
+        return result["parsed"]
 
     async def complete(self, *args, **kwargs):
         """Single completion entry point: returns the full final message.
@@ -670,6 +730,8 @@ class RobustChatModelWrapper:
         signals the UI to drop it, and retries the whole call per policy;
         partial or duplicated chunks can never reach message history.
         """
+        if self.structured is not None:
+            return await self.ainvoke(*args, **kwargs)
         args, kwargs, _ = self._traced_call(args, kwargs)
         emit_deltas = bool(self.ctx and self.ctx.data_engine)
         response = await _run_with_recovery(

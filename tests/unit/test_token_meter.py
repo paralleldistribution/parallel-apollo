@@ -67,6 +67,26 @@ def test_extract_usage_from_response_metadata_fallback():
     }
 
 
+def test_extract_usage_from_gemini_sdk_response_counts_thinking():
+    from google.genai import types
+
+    response = types.GenerateContentResponse(
+        usage_metadata=types.GenerateContentResponseUsageMetadata(
+            prompt_token_count=800,
+            candidates_token_count=40,
+            thoughts_token_count=300,
+            total_token_count=1140,
+            cached_content_token_count=500,
+        )
+    )
+    assert extract_usage(response) == {
+        "prompt_tokens": 800,
+        "completion_tokens": 40,
+        "total_tokens": 1140,
+        "cached_tokens": 500,
+    }
+
+
 def test_extract_usage_absent_returns_none():
     assert extract_usage(AIMessage(content="no usage")) is None
     assert extract_usage(object()) is None

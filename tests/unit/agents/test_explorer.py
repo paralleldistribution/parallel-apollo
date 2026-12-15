@@ -1355,3 +1355,48 @@ async def test_generate_content_reliability_exhausts_to_typed_error():
     assert calls == retry_policy_for(FailureCategory.PROVIDER_UNAVAILABLE).max_attempts
     assert exc_info.value.failure.category.value == "provider_unavailable"
     assert isinstance(exc_info.value.__cause__, _FakeGenaiError)
+
+
+@pytest.mark.asyncio
+async def test_explorer_native_turn_meters_its_usage():
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from artemis.agents.explorer.native_runner import NativeRunnerMixin
+
+    engine = MagicMock()
+    engine.current_session_id = uuid4()
+    engine.current_step_id = None
+    response = types.GenerateContentResponse(
+        usage_metadata=types.GenerateContentResponseUsageMetadata(
+            prompt_token_count=400, candidates_token_count=30, total_token_count=430
+        ),
+    )
+    client = MagicMock()
+    client.aio.models.generate_content = AsyncMock(return_value=response)
+    runner = SimpleNamespace(
+        ctx=SimpleNamespace(data_engine=engine),
+        turn_latencies=[],
+        turn_cached_tokens=[],
+        _build_generate_config=lambda **_: None,
+        _extract_response_texts=NativeRunnerMixin._extract_response_texts,
+    )
+
+    await NativeRunnerMixin._invoke_native_model(
+        runner,
+        client=client,
+        contents=[],
+        cached_content=None,
+        is_final_turn=False,
+        prompt_template="sys",
+        model_name="gemini-3.7-pro",
+        temperature=None,
+        thinking_level=None,
+    )
+
+    usage = [
+        call.kwargs["payload"]
+        for call in engine.record_trace.call_args_list
+        if call.kwargs.get("name") == "llm_usage"
+    ]
+    assert [(u["source"], u["total_tokens"]) for u in usage] == [("google:gemini-3.7-pro", 430)]
