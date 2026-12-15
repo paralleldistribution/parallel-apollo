@@ -336,7 +336,14 @@ def test_structured_output_refuses_paths_that_would_return_the_raw_dict():
     with pytest.raises(NotImplementedError):
         structured.invoke([])
     # Absent, not broken: hasattr, getattr defaults and copying keep working.
-    for name in ("stream", "batch_as_completed", "astream_events", "transform", "with_fallbacks"):
+    for name in (
+        "stream",
+        "batch_as_completed",
+        "abatch_as_completed",
+        "astream_events",
+        "transform",
+        "with_fallbacks",
+    ):
         assert not hasattr(structured, name)
     assert copy.deepcopy(structured).structured == "parsed"
     # Plain attributes still read through.

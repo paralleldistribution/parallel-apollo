@@ -545,8 +545,8 @@ class RobustChatModelWrapper:
         if base_model is None:
             raise AttributeError(item)
         value = getattr(base_model, item)
-        # A structured model's methods hand back its raw dict; only ainvoke unwraps it.
-        # AttributeError, so hasattr, getattr defaults and copy see the method as absent.
+        # Anything callable on a structured model reaches its raw dict; only ainvoke unwraps it.
+        # AttributeError, so hasattr, getattr defaults and copy see it as absent.
         if callable(value) and self.__dict__.get("structured") is not None:
             raise AttributeError(f"{item} on a structured-output model: await ainvoke() instead.")
         return value
